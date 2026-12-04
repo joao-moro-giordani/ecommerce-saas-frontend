@@ -139,6 +139,8 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('Tudo');
+  const [sort, setSort] = useState('featured');
   const [selectedProduct, setSelectedProduct] = useState(null);
 
   const loadProducts = useCallback(async () => {
@@ -165,11 +167,14 @@ function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [search]);
 
+  const categories = useMemo(() => ['Tudo', ...new Set(products.map((product) => product.category?.name).filter(Boolean))], [products]);
   const visibleProducts = useMemo(() => {
     const query = normalizeSearchText(search.trim());
-    if (!query) return products;
+    const filtered = products.filter((product) => {
+      const matchesCategory = category === 'Tudo' || product.category?.name === category;
+      if (!matchesCategory) return false;
+      if (!query) return true;
 
-    return products.filter((product) => {
       const variantText = (product.variants || []).flatMap((variant) => [
         variant.name,
         ...Object.entries(variant.attributes || {}).flat(),
@@ -182,7 +187,19 @@ function App() {
       ].filter(Boolean).join(' '));
       return searchableText.includes(query);
     });
-  }, [products, search]);
+
+    const lowestPrice = (product) => {
+      const prices = (product.variants || []).map((variant) => Number(variant.price)).filter(Number.isFinite);
+      return prices.length ? Math.min(...prices) : Number.POSITIVE_INFINITY;
+    };
+    const highestPrice = (product) => {
+      const prices = (product.variants || []).map((variant) => Number(variant.price)).filter(Number.isFinite);
+      return prices.length ? Math.max(...prices) : Number.NEGATIVE_INFINITY;
+    };
+    if (sort === 'price-asc') return filtered.sort((a, b) => lowestPrice(a) - lowestPrice(b));
+    if (sort === 'price-desc') return filtered.sort((a, b) => highestPrice(b) - highestPrice(a));
+    return filtered;
+  }, [products, search, category, sort]);
 
   return <div className="storefront">
     <div className="announcement"><span className="announcement-dot" /> DEMO STORE <span className="announcement-right">PRODUTOS DA LOJA</span></div>
@@ -199,10 +216,16 @@ function App() {
       <section className="manifesto" id="manifesto"><span className="eyebrow">SOBRE A LOJA</span><p>Uma seleção simples para encontrar <em>o produto certo.</em></p><span className="manifesto-index">D / 001</span></section>
       <section className="collection-section" id="colecao">
         <div className="section-heading"><div><span className="eyebrow">CATÁLOGO DA LOJA · VERSÃO 1</span><h2>Produtos<br /><em>disponíveis.</em></h2></div><p>Veja detalhes, opções e imagens<br />carregados diretamente da API.</p></div>
+        <div className="collection-controls">
+          <div className="category-list" role="group" aria-label="Filtrar produtos por categoria">
+            {categories.map((item) => <button key={item} className={category === item ? 'category-chip active' : 'category-chip'} type="button" aria-pressed={category === item} onClick={() => setCategory(item)}>{item}</button>)}
+          </div>
+          <label className="sort-control"><span>Ordenar</span><select value={sort} onChange={(event) => setSort(event.target.value)} aria-label="Ordenar produtos"><option value="featured">Padrão</option><option value="price-asc">Menor preço</option><option value="price-desc">Maior preço</option></select></label>
+        </div>
         <div className="collection-status"><span>{loading ? 'CARREGANDO' : `${String(visibleProducts.length).padStart(2, '0')} DE ${String(products.length).padStart(2, '0')} PRODUTOS`}</span><span className="status-line" /><span>LOJA ONLINE</span></div>
         {loading && <div className="catalog-message">Carregando os produtos<span className="loading-pulse">···</span></div>}
         {!loading && error && <div className="catalog-message error-message"><strong>Não foi possível carregar o catálogo.</strong><span>{error}</span><button type="button" onClick={loadProducts}>Tentar novamente <Icon name="arrow" size={15} /></button></div>}
-        {!loading && !error && visibleProducts.length === 0 && <div className="catalog-message">{search.trim() ? `Nenhum produto encontrado para “${search.trim()}”.` : 'Nenhum produto disponível no momento.'}</div>}
+        {!loading && !error && visibleProducts.length === 0 && <div className="catalog-message">{search.trim() || category !== 'Tudo' ? 'Nenhum produto encontrado com os critérios selecionados.' : 'Nenhum produto disponível no momento.'}</div>}
         {!loading && !error && visibleProducts.length > 0 && <div className="product-grid">{visibleProducts.map((product, index) => <ProductCard key={product.id} product={product} index={index} onOpen={setSelectedProduct} />)}</div>}
       </section>
       <section className="closing-banner"><div className="closing-ring" aria-hidden="true"><span>D.</span></div><div><span className="eyebrow">DEMO STORE</span><h2>Encontre seu<br /><em>próximo favorito.</em></h2></div><a href="#colecao" aria-label="Voltar ao catálogo"><Icon name="arrow" size={22} /></a><span className="closing-vertical">PRODUTOS E VARIAÇÕES</span></section>
