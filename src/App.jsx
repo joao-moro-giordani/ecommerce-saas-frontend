@@ -1,21 +1,173 @@
-function App() {
-  return (
-    <div className="min-h-screen bg-gray-900 flex items-center justify-center">
-      <div className="bg-white p-8 rounded-xl shadow-lg">
-        <h1 className="text-3xl font-bold text-blue-600">
-          Hello Tailwind!
-        </h1>
+import { useCallback, useEffect, useState } from 'react';
+import { getProduct, getProducts } from './services/productService.js';
 
-        <p className="text-gray-600 mt-2">
-          React + Vite + Tailwind CSS funcionando!
-        </p>
+const CURRENCY = import.meta.env.VITE_STORE_CURRENCY || 'BRL';
 
-        <button className="mt-4 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition">
-          Clique aqui
-        </button>
-      </div>
-    </div>
-  )
+function Icon({ name, size = 18 }) {
+  const common = { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true };
+  if (name === 'search') return <svg {...common}><circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" /></svg>;
+  if (name === 'bag') return <svg {...common}><path d="M5 8h14l1 13H4L5 8Z" /><path d="M9 9V6a3 3 0 0 1 6 0v3" /></svg>;
+  if (name === 'arrow') return <svg {...common}><path d="M5 12h14M13 5l7 7-7 7" /></svg>;
+  if (name === 'close') return <svg {...common}><path d="m6 6 12 12M18 6 6 18" /></svg>;
+  if (name === 'plus') return <svg {...common}><path d="M12 5v14M5 12h14" /></svg>;
+  return null;
 }
 
-export default App
+function formatPrice(value, currency = CURRENCY) {
+  if (value === null || value === undefined || value === '') return 'Preço indisponível';
+  try { return new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(Number(value)); }
+  catch { return `${value} ${currency}`; }
+}
+
+function imageFor(variant) {
+  const images = variant?.images || [];
+  return images.find((image) => image.is_primary) || images[0] || null;
+}
+
+function VariantOptions({ variants, value, onChange, productName }) {
+  if (!variants.length) return <span className="variant-single">Indisponível</span>;
+  if (variants.length === 1) return <span className="variant-single">{variants[0].name || 'Opção única'}</span>;
+  return (
+    <label className="variant-label">
+      <span>Opção</span>
+      <select value={value} onChange={(event) => onChange(event.target.value)} aria-label={`Escolha uma opção para ${productName}`}>
+        {variants.map((variant) => <option key={variant.id} value={variant.id}>{variant.name || Object.values(variant.attributes || {}).join(' · ') || `Opção ${variant.id}`}</option>)}
+      </select>
+    </label>
+  );
+}
+
+function ProductCard({ product, index, onOpen }) {
+  const variants = product.variants || [];
+  const [variantId, setVariantId] = useState(variants[0]?.id ?? '');
+  const variant = variants.find((item) => String(item.id) === String(variantId)) || variants[0];
+  const image = imageFor(variant);
+
+  useEffect(() => {
+    if (!variants.some((item) => String(item.id) === String(variantId))) setVariantId(variants[0]?.id ?? '');
+  }, [variants, variantId]);
+
+  return (
+    <article className="product-card">
+      <button className={`product-art art-${index % 5}${image?.url ? ' has-image' : ''}`} type="button" onClick={() => onOpen(product)} aria-label={`Ver detalhes de ${product.name}`}>
+        {image?.url ? <img className="product-image" src={image.url} alt={image.alt_text || product.name} loading="lazy" /> : <span className="art-placeholder">D.</span>}
+        <span className="art-index">{String(index + 1).padStart(2, '0')}</span>
+        <span className="art-shop-label">VER PRODUTO <Icon name="arrow" size={14} /></span>
+      </button>
+      <div className="product-details">
+        <div className="product-meta"><span>{product.category?.name || 'Coleção'}</span><span>#{product.id}</span></div>
+        <button className="product-title-button" type="button" onClick={() => onOpen(product)}><h3>{product.name}</h3></button>
+        {product.description && <p className="product-description">{product.description}</p>}
+        <div className="product-purchase">
+          <div className="variant-select-wrap"><VariantOptions variants={variants} value={variant?.id ?? ''} onChange={setVariantId} productName={product.name} /></div>
+          <strong className="product-price">{formatPrice(variant?.price, product.currency)}</strong>
+        </div>
+        <button className="add-button" type="button"><span>Adicionar à sacola</span><Icon name="plus" size={16} /></button>
+      </div>
+    </article>
+  );
+}
+
+function ProductDialog({ product, onClose }) {
+  const [selectedId, setSelectedId] = useState(product.variants?.[0]?.id ?? '');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [details, setDetails] = useState(product);
+  const current = details.variants?.find((variant) => String(variant.id) === String(selectedId)) || details.variants?.[0];
+  const image = imageFor(current);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError('');
+    getProduct(product.id)
+      .then((result) => {
+        if (active) {
+          setDetails(result);
+          setSelectedId(result.variants?.[0]?.id ?? '');
+        }
+      })
+      .catch((reason) => { if (active) setError(reason.message || 'Não foi possível carregar os detalhes.'); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [product.id]);
+
+  useEffect(() => {
+    const onKeyDown = (event) => event.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
+  return (
+    <div className="drawer-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section className="product-dialog" role="dialog" aria-modal="true" aria-labelledby="product-dialog-title">
+        <button className="icon-button dialog-close" type="button" onClick={onClose} aria-label="Fechar detalhes"><Icon name="close" /></button>
+        <div className="dialog-image">
+          {image?.url ? <img src={image.url} alt={image.alt_text || details.name} /> : <span className="art-placeholder">D.</span>}
+        </div>
+        <div className="dialog-content">
+          <span className="eyebrow">{details.category?.name || 'PRODUTO'} · #{details.id}</span>
+          <h2 id="product-dialog-title">{details.name}</h2>
+          <p>{details.description || 'Conheça os detalhes deste produto.'}</p>
+          {loading && <span className="dialog-state">Carregando informações…</span>}
+          {error && <span className="dialog-error">{error}</span>}
+          {current && <>
+            <div className="dialog-attributes">
+              {Object.entries(current.attributes || {}).map(([key, value]) => <span key={key}><small>{key}</small><strong>{String(value)}</strong></span>)}
+            </div>
+            <VariantOptions variants={details.variants || []} value={current.id} onChange={setSelectedId} productName={details.name} />
+            <div className="dialog-price">{formatPrice(current.price, details.currency)}</div>
+            {(current.images || []).length > 0 && <div className="dialog-thumbnails" aria-label="Imagens do produto">{current.images.map((item, index) => <img key={`${item.url}-${index}`} src={item.url} alt={item.alt_text || `${details.name}, imagem ${index + 1}`} />)}</div>}
+          </>}
+          <button className="add-button" type="button">Adicionar à sacola <Icon name="plus" size={16} /></button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function App() {
+  const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [selectedProduct, setSelectedProduct] = useState(null);
+
+  const loadProducts = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try { setProducts(await getProducts()); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível carregar a coleção.'); }
+    finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => { loadProducts(); }, [loadProducts]);
+
+  return <div className="storefront">
+    <div className="announcement"><span className="announcement-dot" /> DEMO STORE <span className="announcement-right">PRODUTOS DA LOJA</span></div>
+    <header className="site-header">
+      <a className="wordmark" href="#inicio" aria-label="Demo Store, início"><span className="wordmark-symbol">D</span><span className="wordmark-copy"><strong>DEMO STORE</strong><small>CURATED / EVERYDAY</small></span></a>
+      <nav className="main-nav" aria-label="Navegação principal"><a href="#colecao">Coleção</a><a href="#manifesto">Sobre</a></nav>
+      <div className="header-actions">
+        <label className="search-box"><Icon name="search" size={17} /><input type="text" placeholder="Buscar produto" aria-label="Busca visual, ainda sem filtro" /><kbd>⌘ K</kbd></label>
+        <button className="bag-button" type="button" aria-label="Sacola, ainda sem funcionalidade"><Icon name="bag" size={19} /><span>Sacola</span><b>00</b></button>
+      </div>
+    </header>
+    <main>
+      <section className="hero" id="inicio"><div className="hero-content"><p className="hero-kicker"><span /> DEMO STORE / CATÁLOGO</p><h1>Escolhas para<br />o seu <em>dia.</em></h1><p className="hero-description">Explore produtos, confira as opções e encontre o que combina com você.</p><a className="hero-cta" href="#colecao">Ver produtos <span><Icon name="arrow" size={17} /></span></a><div className="hero-footnote"><span>{String(products.length).padStart(2, '0')}</span><i /> PRODUTOS ATIVOS</div></div><div className="hero-art" aria-hidden="true"><div className="hero-grid" /><div className="hero-disc"><span>V</span></div><div className="hero-sweep hero-sweep-a" /><div className="hero-sweep hero-sweep-b" /><div className="hero-orbit-label">DEMO STORE · CATÁLOGO ·</div><div className="hero-art-caption"><span>LOJA</span><span>PRODUTOS E VARIAÇÕES</span></div></div><div className="hero-side-note">PRODUTOS PARA O DIA A DIA <span>—</span> DEMO STORE</div></section>
+      <section className="manifesto" id="manifesto"><span className="eyebrow">SOBRE A LOJA</span><p>Uma seleção simples para encontrar <em>o produto certo.</em></p><span className="manifesto-index">D / 001</span></section>
+      <section className="collection-section" id="colecao">
+        <div className="section-heading"><div><span className="eyebrow">CATÁLOGO DA LOJA · VERSÃO 1</span><h2>Produtos<br /><em>disponíveis.</em></h2></div><p>Veja detalhes, opções e imagens<br />carregados diretamente da API.</p></div>
+        <div className="collection-status"><span>{loading ? 'CARREGANDO' : `${String(products.length).padStart(2, '0')} PRODUTOS`}</span><span className="status-line" /><span>LOJA ONLINE</span></div>
+        {loading && <div className="catalog-message">Carregando os produtos<span className="loading-pulse">···</span></div>}
+        {!loading && error && <div className="catalog-message error-message"><strong>Não foi possível carregar o catálogo.</strong><span>{error}</span><button type="button" onClick={loadProducts}>Tentar novamente <Icon name="arrow" size={15} /></button></div>}
+        {!loading && !error && products.length === 0 && <div className="catalog-message">Nenhum produto disponível no momento.</div>}
+        {!loading && !error && products.length > 0 && <div className="product-grid">{products.map((product, index) => <ProductCard key={product.id} product={product} index={index} onOpen={setSelectedProduct} />)}</div>}
+      </section>
+      <section className="closing-banner"><div className="closing-ring" aria-hidden="true"><span>D.</span></div><div><span className="eyebrow">DEMO STORE</span><h2>Encontre seu<br /><em>próximo favorito.</em></h2></div><a href="#colecao" aria-label="Voltar ao catálogo"><Icon name="arrow" size={22} /></a><span className="closing-vertical">PRODUTOS E VARIAÇÕES</span></section>
+    </main>
+    <footer className="site-footer"><a className="footer-wordmark" href="#inicio">DEMO STORE<span>®</span></a><span>CATÁLOGO</span><span>© 2026</span></footer>
+    {selectedProduct && <ProductDialog key={selectedProduct.id} product={selectedProduct} onClose={() => setSelectedProduct(null)} />}
+  </div>;
+}
+
+export default App;
