@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getProduct, getProducts } from './services/productService.js';
 
 const CURRENCY = import.meta.env.VITE_STORE_CURRENCY || 'BRL';
@@ -17,6 +17,13 @@ function formatPrice(value, currency = CURRENCY) {
   if (value === null || value === undefined || value === '') return 'Preço indisponível';
   try { return new Intl.NumberFormat('pt-BR', { style: 'currency', currency }).format(Number(value)); }
   catch { return `${value} ${currency}`; }
+}
+
+function normalizeSearchText(value) {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('pt-BR');
 }
 
 function imageFor(variant) {
@@ -127,9 +134,11 @@ function ProductDialog({ product, onClose }) {
 }
 
 function App() {
+  const searchInputRef = useRef(null);
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
   const [selectedProduct, setSelectedProduct] = useState(null);
 
   const loadProducts = useCallback(async () => {
@@ -142,13 +151,46 @@ function App() {
 
   useEffect(() => { loadProducts(); }, [loadProducts]);
 
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      }
+      if (event.key === 'Escape' && document.activeElement === searchInputRef.current && search) {
+        setSearch('');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [search]);
+
+  const visibleProducts = useMemo(() => {
+    const query = normalizeSearchText(search.trim());
+    if (!query) return products;
+
+    return products.filter((product) => {
+      const variantText = (product.variants || []).flatMap((variant) => [
+        variant.name,
+        ...Object.entries(variant.attributes || {}).flat(),
+      ]);
+      const searchableText = normalizeSearchText([
+        product.name,
+        product.description,
+        product.category?.name,
+        ...variantText,
+      ].filter(Boolean).join(' '));
+      return searchableText.includes(query);
+    });
+  }, [products, search]);
+
   return <div className="storefront">
     <div className="announcement"><span className="announcement-dot" /> DEMO STORE <span className="announcement-right">PRODUTOS DA LOJA</span></div>
     <header className="site-header">
       <a className="wordmark" href="#inicio" aria-label="Demo Store, início"><span className="wordmark-symbol">D</span><span className="wordmark-copy"><strong>DEMO STORE</strong><small>CURATED / EVERYDAY</small></span></a>
       <nav className="main-nav" aria-label="Navegação principal"><a href="#colecao">Coleção</a><a href="#manifesto">Sobre</a></nav>
       <div className="header-actions">
-        <label className="search-box"><Icon name="search" size={17} /><input type="text" placeholder="Buscar produto" aria-label="Busca visual, ainda sem filtro" /><kbd>⌘ K</kbd></label>
+        <label className="search-box"><Icon name="search" size={17} /><input ref={searchInputRef} type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar produto" aria-label="Buscar produtos" /><kbd>⌘ K</kbd></label>
         <button className="bag-button" type="button" aria-label="Sacola, ainda sem funcionalidade"><Icon name="bag" size={19} /><span>Sacola</span><b>00</b></button>
       </div>
     </header>
@@ -157,11 +199,11 @@ function App() {
       <section className="manifesto" id="manifesto"><span className="eyebrow">SOBRE A LOJA</span><p>Uma seleção simples para encontrar <em>o produto certo.</em></p><span className="manifesto-index">D / 001</span></section>
       <section className="collection-section" id="colecao">
         <div className="section-heading"><div><span className="eyebrow">CATÁLOGO DA LOJA · VERSÃO 1</span><h2>Produtos<br /><em>disponíveis.</em></h2></div><p>Veja detalhes, opções e imagens<br />carregados diretamente da API.</p></div>
-        <div className="collection-status"><span>{loading ? 'CARREGANDO' : `${String(products.length).padStart(2, '0')} PRODUTOS`}</span><span className="status-line" /><span>LOJA ONLINE</span></div>
+        <div className="collection-status"><span>{loading ? 'CARREGANDO' : `${String(visibleProducts.length).padStart(2, '0')} DE ${String(products.length).padStart(2, '0')} PRODUTOS`}</span><span className="status-line" /><span>LOJA ONLINE</span></div>
         {loading && <div className="catalog-message">Carregando os produtos<span className="loading-pulse">···</span></div>}
         {!loading && error && <div className="catalog-message error-message"><strong>Não foi possível carregar o catálogo.</strong><span>{error}</span><button type="button" onClick={loadProducts}>Tentar novamente <Icon name="arrow" size={15} /></button></div>}
-        {!loading && !error && products.length === 0 && <div className="catalog-message">Nenhum produto disponível no momento.</div>}
-        {!loading && !error && products.length > 0 && <div className="product-grid">{products.map((product, index) => <ProductCard key={product.id} product={product} index={index} onOpen={setSelectedProduct} />)}</div>}
+        {!loading && !error && visibleProducts.length === 0 && <div className="catalog-message">{search.trim() ? `Nenhum produto encontrado para “${search.trim()}”.` : 'Nenhum produto disponível no momento.'}</div>}
+        {!loading && !error && visibleProducts.length > 0 && <div className="product-grid">{visibleProducts.map((product, index) => <ProductCard key={product.id} product={product} index={index} onOpen={setSelectedProduct} />)}</div>}
       </section>
       <section className="closing-banner"><div className="closing-ring" aria-hidden="true"><span>D.</span></div><div><span className="eyebrow">DEMO STORE</span><h2>Encontre seu<br /><em>próximo favorito.</em></h2></div><a href="#colecao" aria-label="Voltar ao catálogo"><Icon name="arrow" size={22} /></a><span className="closing-vertical">PRODUTOS E VARIAÇÕES</span></section>
     </main>
